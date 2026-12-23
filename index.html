@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Streak">
+<meta name="robots" content="noindex">
+<title>Streak</title>
+<style>
+* { box-sizing: border-box; margin: 0; }
+body { background: #10201d; color: #eef5f2; font: 17px/1.45 -apple-system, sans-serif;
+  max-width: 480px; margin: auto; min-height: 100vh;
+  padding: calc(env(safe-area-inset-top) + 28px) 20px calc(env(safe-area-inset-bottom) + 28px); }
+h2 { font-size: 17px; margin-bottom: 8px; }
+.muted { color: #a3bbb4; font-size: 15px; }
+.hero { text-align: center; padding: 20px 0 28px; }
+#days { font-size: 104px; font-weight: 700; line-height: 1.05; color: #8fe0be; }
+#clock { font-size: 22px; font-variant-numeric: tabular-nums; margin-top: 8px; }
+.card { background: #1a302b; border-radius: 16px; padding: 16px; margin-bottom: 12px; }
+.row { display: flex; gap: 12px; }
+.row .card { flex: 1; }
+.num { font-size: 24px; font-weight: 600; }
+.bar { height: 10px; background: #10201d; border-radius: 5px; overflow: hidden; margin: 10px 0; }
+#fill { height: 100%; width: 0; background: #8fe0be; }
+button { width: 100%; padding: 15px; border: 0; border-radius: 14px; font: inherit;
+  font-weight: 600; margin-bottom: 10px; background: #29473f; color: #eef5f2; }
+button.main { background: #8fe0be; color: #10201d; }
+button.plain { background: none; color: #a3bbb4; }
+input { width: 100%; padding: 12px; margin: 12px 0; border: 1px solid #45655c;
+  border-radius: 10px; background: #10201d; color: #eef5f2; font: inherit; color-scheme: dark; }
+dialog { margin: auto; width: calc(100% - 40px); max-width: 420px; border: 0;
+  border-radius: 20px; padding: 22px; background: #1a302b; color: #eef5f2; }
+dialog::backdrop { background: rgba(0,0,0,.7); }
+#breath { text-align: center; font-size: 28px; font-weight: 600; margin: 28px 0 8px; }
+#left { text-align: center; margin-bottom: 24px; }
+.entry { padding: 10px 0; border-top: 1px solid #29473f; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<div class="hero">
+  <div id="days">0</div>
+  <div id="label">days</div>
+  <div id="clock"></div>
+  <div class="muted" id="since"></div>
+</div>
+
+<div class="card">
+  <h2 id="next"></h2>
+  <div class="bar"><div id="fill"></div></div>
+  <div class="muted" id="togo"></div>
+</div>
+
+<div class="row">
+  <div class="card"><div class="num" id="best"></div><div class="muted">Best streak</div></div>
+  <div class="card"><div class="num" id="total"></div><div class="muted">Total clean time</div></div>
+</div>
+
+<button class="main" id="urgeBtn">I'm having an urge</button>
+<button id="slipBtn">I slipped</button>
+<button class="plain" id="editBtn">Change start date</button>
+
+<div class="card" id="historyCard" hidden>
+  <h2>Past streaks</h2>
+  <div id="history"></div>
+</div>
+
+<dialog id="editDlg">
+  <h2>When did this streak start?</h2>
+  <input type="datetime-local" id="startInput" aria-label="Start date and time">
+  <button class="main" id="saveStart">Save</button>
+  <button class="plain" data-close>Cancel</button>
+</dialog>
+
+<dialog id="slipDlg">
+  <h2>Start a new streak?</h2>
+  <p class="muted">The time you've put in still counts. It stays in your history and total.</p>
+  <input id="note" maxlength="200" placeholder="What led up to it? (optional)" aria-label="Note">
+  <button class="main" id="confirmSlip">Start again from now</button>
+  <button class="plain" data-close>Cancel</button>
+</dialog>
+
+<dialog id="urgeDlg">
+  <h2>Let this one pass</h2>
+  <p class="muted">You don't have to act on it. Breathe for two minutes, then change rooms, take a walk or text someone.</p>
+  <div id="breath"></div>
+  <div class="muted" id="left"></div>
+  <button data-close>Done</button>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const DAY = 86400000, KEY = "streak-v1";
+let state = null, urgeEnd = 0;
+try { state = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
+const firstRun = !state || !state.start;
+if (firstRun) state = { start: Date.now(), past: [] };
+
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify(state)); }
+  catch (e) { alert("Couldn't save. Turn off Private Browsing and try again."); }
+}
+const plural = n => n + (n === 1 ? " day" : " days");
+const whole = ms => Math.floor(ms / DAY);
+const pad = n => String(n).padStart(2, "0");
+
+function milestones(d) {
+  const list = [1, 3, 7, 14, 30, 60, 90, 180, 365];
+  let prev = 0;
+  for (const m of list) { if (d < m) return [prev, m]; prev = m; }
+  const y = Math.floor(d / 365);
+  return [y * 365, (y + 1) * 365];
+}
+
+function tick() {
+  const ms = Math.max(0, Date.now() - state.start);
+  const d = whole(ms), s = Math.floor(ms / 1000);
+  $("days").textContent = d;
+  $("label").textContent = d === 1 ? "day" : "days";
+  $("clock").textContent = pad(Math.floor(s / 3600) % 24) + "h " +
+    pad(Math.floor(s / 60) % 60) + "m " + pad(s % 60) + "s";
+  $("since").textContent = "Since " + new Date(state.start).toLocaleString([],
+    { dateStyle: "medium", timeStyle: "short" });
+  const [prev, next] = milestones(d);
+  $("next").textContent = "Next milestone: " + plural(next);
+  $("fill").style.width = Math.min(100, (ms / DAY - prev) / (next - prev) * 100) + "%";
+  const remaining = next * DAY - ms;
+  $("togo").textContent = remaining < DAY
+    ? "Less than a day to go" : plural(Math.ceil(remaining / DAY)) + " to go";
+  const runs = state.past.map(p => p.end - p.start).concat(ms);
+  $("best").textContent = plural(whole(Math.max(...runs)));
+  $("total").textContent = plural(whole(runs.reduce((a, b) => a + b, 0)));
+
+  if ($("urgeDlg").open) {
+    const left = Math.max(0, Math.ceil((urgeEnd - Date.now()) / 1000));
+    const phase = (120 - left) % 10;
+    $("breath").textContent = left === 0 ? "You got through it"
+      : phase < 4 ? "Breathe in" : "Breathe out";
+    $("left").textContent = left ? Math.floor(left / 60) + ":" + pad(left % 60) : "";
+  }
+}
+
+function drawHistory() {
+  $("historyCard").hidden = !state.past.length;
+  $("history").replaceChildren(...state.past.slice().reverse().map(p => {
+    const el = document.createElement("div");
+    el.className = "entry";
+    el.textContent = plural(whole(p.end - p.start)) + ", ended " +
+      new Date(p.end).toLocaleDateString([], { dateStyle: "medium" });
+    if (p.note) {
+      const n = document.createElement("div");
+      n.className = "muted";
+      n.textContent = p.note;
+      el.append(n);
+    }
+    return el;
+  }));
+}
+
+function openEdit() {
+  const d = new Date(state.start);
+  $("startInput").value = d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" +
+    pad(d.getDate()) + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  $("editDlg").showModal();
+}
+
+$("editBtn").onclick = openEdit;
+$("saveStart").onclick = () => {
+  const t = new Date($("startInput").value).getTime();
+  const last = state.past.length ? state.past[state.past.length - 1].end : 0;
+  if (!t || t > Date.now()) return alert("Pick a date and time in the past.");
+  if (t < Math.floor(last / 60000) * 60000)
+    return alert("That overlaps your previous streak.");
+  state.start = Math.max(t, last);
+  save(); tick(); $("editDlg").close();
+};
+$("slipBtn").onclick = () => { $("note").value = ""; $("slipDlg").showModal(); };
+$("confirmSlip").onclick = () => {
+  const now = Date.now();
+  state.past.push({ start: state.start, end: now, note: $("note").value.trim() });
+  state.start = now;
+  save(); drawHistory(); tick(); $("slipDlg").close();
+};
+$("urgeBtn").onclick = () => {
+  urgeEnd = Date.now() + 120000;
+  $("urgeDlg").showModal(); tick();
+};
+document.querySelectorAll("[data-close]").forEach(b =>
+  b.onclick = () => b.closest("dialog").close());
+
+save(); drawHistory(); tick();
+setInterval(tick, 1000);
+if (firstRun) openEdit();
+</script>
+</body>
+</html>
